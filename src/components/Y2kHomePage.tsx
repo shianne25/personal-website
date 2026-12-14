@@ -536,7 +536,11 @@ export default function Y2kHomePage() {
                                 </div>
                             </div>
                             <div className="notice-box">
-                                <div className="notice-header"><span className="notice-tag">NEW</span>Oct 5th</div>
+                                <div className="notice-header"><span className="notice-tag">NEW</span>Dec 14th</div>
+                                <div className="notice-body"> Finished my co-op term at Ford <br></br> Was able to lean more into a hardware role, but was still mostly focused on software. <br></br> Lots of new things and a lot of machine coffee made <br></br>Also first time working in such a large company, process is definitely a big thing here.</div>
+                            </div>
+                            <div className="notice-box">
+                                <div className="notice-header">Oct 5th</div>
                                 <div className="notice-body"> New term, lots of dance! <br></br> Working on a new project on a topic that I'm quite passionate about.</div>
                             </div>
                             <div className="notice-box">
