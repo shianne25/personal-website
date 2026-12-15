@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import '../styles/ugly-mode.css'
 import { allBooks } from '../book-reviews/bookReviews' // Ensure this path is correct
 import BookCard from './Book';
@@ -36,6 +36,52 @@ export interface Book {
 }
 
 type TabKey = 'about' | 'experience' | 'projects' | 'books'
+type RevealHandle = 'nw' | 'ne' | 'sw' | 'se'
+type RevealRect = { x: number; y: number; width: number; height: number }
+type BannerDrag =
+    | { mode: 'move'; startX: number; startY: number; initial: RevealRect }
+    | { mode: 'resize'; handle: RevealHandle; startX: number; startY: number; initial: RevealRect }
+
+function moveRevealRect(
+    rect: RevealRect,
+    dx: number,
+    dy: number,
+    stageWidth: number,
+    stageHeight: number,
+    minX: number,
+    minY: number,
+): RevealRect {
+    return {
+        ...rect,
+        x: Math.max(minX, Math.min(stageWidth - rect.width, rect.x + dx)),
+        y: Math.max(minY, Math.min(stageHeight - rect.height, rect.y + dy)),
+    }
+}
+
+function resizeRevealRect(
+    rect: RevealRect,
+    handle: RevealHandle,
+    dx: number,
+    dy: number,
+    stageWidth: number,
+    stageHeight: number,
+    minX: number,
+    minY: number,
+): RevealRect {
+    const minWidth = 72
+    const minHeight = 48
+    let left = rect.x
+    let right = rect.x + rect.width
+    let top = rect.y
+    let bottom = rect.y + rect.height
+
+    if (handle.includes('w')) left = Math.max(minX, Math.min(right - minWidth, left + dx))
+    if (handle.includes('e')) right = Math.min(stageWidth, Math.max(left + minWidth, right + dx))
+    if (handle.includes('n')) top = Math.max(minY, Math.min(bottom - minHeight, top + dy))
+    if (handle.includes('s')) bottom = Math.min(stageHeight, Math.max(top + minHeight, bottom + dy))
+
+    return { x: left, y: top, width: right - left, height: bottom - top }
+}
 
 const tracks = [
     { title: "Ouroborus", artist: "Maiorca", duration: 200, color: ["#ff6600", "#ffcc00", "#ff3300"], url: "/track1.m4a" },
@@ -76,6 +122,7 @@ export default function Y2kHomePage() {
     const [activeTab, setActiveTab] = useState<TabKey>('about')
 
     const [lineIndex, setLineIndex] = useState(0);
+    const [isKewpieDone, setIsKewpieDone] = useState(false)
 
     const audioRef = useRef<HTMLAudioElement>(new Audio(tracks[0].url))
 
@@ -92,12 +139,153 @@ export default function Y2kHomePage() {
     const [isPlaying, setIsPlaying] = useState(false)
     const [elapsed, setElapsed] = useState(0)
     const canvasRef = useRef<HTMLCanvasElement>(null)
+    const bannerRef = useRef<HTMLDivElement>(null)
+    const bannerPhotoRef = useRef<HTMLImageElement>(null)
+    const fordTextRef = useRef<HTMLSpanElement>(null)
+    const bannerRevealFrameRef = useRef<HTMLDivElement>(null)
+    const bannerDragRef = useRef<BannerDrag | null>(null)
+    const [bannerReveal, setBannerReveal] = useState({
+        stageWidth: 340,
+        stageHeight: 130,
+        minX: 343,
+        minY: 0,
+        x: 0,
+        y: 0,
+        width: 0,
+        height: 0,
+    })
     const tickerRef = useRef<ReturnType<typeof setInterval> | null>(null)
     const vizFrameRef = useRef<number | null>(null)
     const barsRef = useRef<number[]>(Array(18).fill(0).map(() => Math.random()))
     const barTargetsRef = useRef<number[]>(Array(18).fill(0).map(() => Math.random()))
     const isPlayingRef = useRef(false)
     const currentTrackIdxRef = useRef(0)
+
+    useEffect(() => {
+        if (isLoading || !isKewpieDone) return
+
+        const banner = bannerRef.current
+        const photo = bannerPhotoRef.current
+        const fordText = fordTextRef.current
+        if (!banner || !photo || !fordText) return
+
+        const measureBanner = () => {
+            const bannerRect = banner.getBoundingClientRect()
+            const photoRect = photo.getBoundingClientRect()
+            const fordRect = fordText.getBoundingClientRect()
+            const minX = photoRect.left - bannerRect.left
+            const minY = photoRect.top - bannerRect.top
+            const right = Math.max(80, banner.clientWidth - 8)
+            const desiredWidth = Math.min(220, banner.clientWidth * 0.3)
+            const x = Math.min(
+                Math.max(minX, fordRect.right - bannerRect.left, right - desiredWidth),
+                right - 72,
+            )
+            const y = Math.min(
+                Math.max(minY, fordRect.top - bannerRect.top),
+                Math.max(0, banner.clientHeight - 56),
+            )
+            const height = Math.min(120, banner.clientHeight - y - 8)
+
+            setBannerReveal({
+                stageWidth: banner.clientWidth,
+                stageHeight: banner.clientHeight,
+                minX,
+                minY,
+                x,
+                y,
+                width: right - x,
+                height,
+            })
+        }
+
+        const observer = new ResizeObserver(measureBanner)
+        observer.observe(banner)
+        observer.observe(fordText)
+
+        return () => observer.disconnect()
+    }, [isLoading, isKewpieDone])
+
+    const startBannerDrag = (
+        event: ReactPointerEvent<HTMLDivElement | HTMLButtonElement>,
+        mode: 'move' | 'resize',
+        handle?: RevealHandle,
+    ) => {
+        if (event.button !== 0) return
+        event.preventDefault()
+        event.stopPropagation()
+        if (mode === 'resize' && handle) {
+            bannerDragRef.current = {
+                mode,
+                handle,
+                startX: event.clientX,
+                startY: event.clientY,
+                initial: bannerReveal,
+            }
+        } else {
+            bannerDragRef.current = {
+                mode: 'move',
+                startX: event.clientX,
+                startY: event.clientY,
+                initial: bannerReveal,
+            }
+        }
+        bannerRevealFrameRef.current?.setPointerCapture(event.pointerId)
+    }
+
+    const moveBannerDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
+        const drag = bannerDragRef.current
+        if (!drag) return
+
+        const dx = event.clientX - drag.startX
+        const dy = event.clientY - drag.startY
+        setBannerReveal(current => ({
+            ...current,
+            ...(drag.mode === 'move'
+                ? moveRevealRect(drag.initial, dx, dy, current.stageWidth, current.stageHeight, current.minX, current.minY)
+                : resizeRevealRect(drag.initial, drag.handle, dx, dy, current.stageWidth, current.stageHeight, current.minX, current.minY)),
+        }))
+    }
+
+    const finishBannerDrag = () => {
+        bannerDragRef.current = null
+    }
+
+    const moveBannerByKeyboard = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+        if (event.target !== event.currentTarget) return
+        const step = event.shiftKey ? 10 : 1
+        const offsets: Record<string, [number, number]> = {
+            ArrowLeft: [-step, 0],
+            ArrowRight: [step, 0],
+            ArrowUp: [0, -step],
+            ArrowDown: [0, step],
+        }
+        const offset = offsets[event.key]
+        if (!offset) return
+        event.preventDefault()
+        setBannerReveal(current => ({
+            ...current,
+            ...moveRevealRect(current, offset[0], offset[1], current.stageWidth, current.stageHeight, current.minX, current.minY),
+        }))
+    }
+
+    const resizeBannerByKeyboard = (event: ReactKeyboardEvent<HTMLButtonElement>, handle: RevealHandle) => {
+        const step = event.shiftKey ? 10 : 1
+        const offsets: Record<string, [number, number]> = {
+            ArrowLeft: [-step, 0],
+            ArrowRight: [step, 0],
+            ArrowUp: [0, -step],
+            ArrowDown: [0, step],
+        }
+        const offset = offsets[event.key]
+        if (!offset) return
+        event.preventDefault()
+        event.stopPropagation()
+        setBannerReveal(current => ({
+            ...current,
+            ...resizeRevealRect(current, handle, offset[0], offset[1], current.stageWidth, current.stageHeight, current.minX, current.minY),
+        }))
+    }
 
     const fmtTime = (s: number) => {
         return Math.floor(s / 60) + ':' + (s % 60 < 10 ? '0' : '') + Math.floor(s % 60)
@@ -348,9 +536,47 @@ export default function Y2kHomePage() {
             </div>
 
             {/* Banner */}
-            <div className="banner">
+            <div className="banner" ref={bannerRef}>
+                <img className="banner-photo" ref={bannerPhotoRef} src="/DSCF0186.JPG" alt="" />
+                <svg
+                    className="banner-sky"
+                    viewBox={`0 0 ${bannerReveal.stageWidth || 1} ${bannerReveal.stageHeight || 1}`}
+                    preserveAspectRatio="none"
+                    aria-hidden="true"
+                >
+                    <defs>
+                        <linearGradient id="banner-sky-gradient" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="0%" stopColor="#87ceeb" />
+                            <stop offset="50%" stopColor="#b8e4f9" />
+                            <stop offset="75%" stopColor="#90ee90" />
+                            <stop offset="100%" stopColor="#4a7c40" />
+                        </linearGradient>
+                        <mask
+                            id="banner-photo-reveal-mask"
+                            maskUnits="userSpaceOnUse"
+                            x="0"
+                            y="0"
+                            width={bannerReveal.stageWidth}
+                            height={bannerReveal.stageHeight}
+                        >
+                            <rect width="100%" height="100%" fill="white" />
+                            <rect
+                                x={bannerReveal.x}
+                                y={bannerReveal.y}
+                                width={bannerReveal.width}
+                                height={bannerReveal.height}
+                                fill="black"
+                            />
+                        </mask>
+                    </defs>
+                    <rect
+                        width={bannerReveal.stageWidth}
+                        height={bannerReveal.stageHeight}
+                        fill="url(#banner-sky-gradient)"
+                        mask="url(#banner-photo-reveal-mask)"
+                    />
+                </svg>
                 <div className="banner-scene">
-                    <div className="banner-sky"></div>
                     <div className="ground"></div>
                     <div className="path"></div>
                     <div className="tree" style={{ left: '220px', bottom: '28px' }}><div className="tree-top2"></div><div className="tree-top"></div><div className="tree-trunk"></div></div>
@@ -431,11 +657,13 @@ export default function Y2kHomePage() {
                         {/* Line 2: current job */}
                         {lineIndex >= 2 && (
                             <div>
-                                <Typewriter
-                                    text="software developer @ ford"
-                                    speed={30}
-                                    onComplete={() => setLineIndex(3)}
-                                />
+                                <span ref={fordTextRef}>
+                                    <Typewriter
+                                        text="software developer @ ford"
+                                        speed={30}
+                                        onComplete={() => setLineIndex(3)}
+                                    />
+                                </span>
                             </div>
                         )}
 
@@ -445,11 +673,43 @@ export default function Y2kHomePage() {
                                 <Typewriter
                                     text="kewpie mayo enthusiast"
                                     speed={30}
+                                    onComplete={() => setIsKewpieDone(true)}
                                 />
                             </div>
                         )}
                     </div>
                 </div>
+                {bannerReveal.width > 0 && bannerReveal.height > 0 && (
+                    <div
+                        className="banner-reveal-frame"
+                        ref={bannerRevealFrameRef}
+                        role="group"
+                        aria-label="Photo reveal selection. Drag the box to move it; use the corner handles to resize."
+                        tabIndex={0}
+                        style={{
+                            left: bannerReveal.x,
+                            top: bannerReveal.y,
+                            width: bannerReveal.width,
+                            height: bannerReveal.height,
+                        }}
+                        onPointerDown={event => startBannerDrag(event, 'move')}
+                        onPointerMove={moveBannerDrag}
+                        onPointerUp={finishBannerDrag}
+                        onPointerCancel={finishBannerDrag}
+                        onKeyDown={moveBannerByKeyboard}
+                    >
+                        {(['nw', 'ne', 'sw', 'se'] as const).map(handle => (
+                            <button
+                                key={handle}
+                                type="button"
+                                className={`banner-reveal-handle banner-reveal-handle-${handle}`}
+                                aria-label={`Resize photo reveal from ${handle}`}
+                                onPointerDown={event => startBannerDrag(event, 'resize', handle)}
+                                onKeyDown={event => resizeBannerByKeyboard(event, handle)}
+                            />
+                        ))}
+                    </div>
+                )}
             </div>
 
             {/* Tabs */}
