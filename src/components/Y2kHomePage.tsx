@@ -1,7 +1,10 @@
-import { useState, useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import { useCallback, useState, useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import '../styles/ugly-mode.css'
 import { allBooks } from '../book-reviews/bookReviews' // Ensure this path is correct
 import BookCard from './Book';
+import { useHoverSoundDelegate, useHoverSoundEnabled } from '../hooks/useHoverSound';
+import SpotifyPlayer, { type SpotifyEmbedController, type SpotifyPlayback } from '../spotify/SpotifyPlayer';
+import { SPOTIFY_TRACKS as tracks } from '../spotify/spotify';
 
 export const Typewriter = ({ text, speed = 100, onComplete }: { text: string; speed?: number; onComplete?: () => void }) => {
     const [displayText, setDisplayText] = useState('');
@@ -83,34 +86,6 @@ function resizeRevealRect(
     return { x: left, y: top, width: right - left, height: bottom - top }
 }
 
-const tracks = [
-    { title: "Ouroborus", artist: "Maiorca", duration: 200, color: ["#ff6600", "#ffcc00", "#ff3300"], url: "/track1.m4a" },
-    { title: "You Might", artist: "g0nny ft. SHIRT", duration: 183, color: ["#8800ff", "#cc44ff", "#440088"], url: "/track2.m4a" },
-    { title: "I Won't Cry Anymore", artist: "Marvin Gaye", duration: 173, color: ["#0055cc", "#44aaff", "#003399"], url: "/track3.m4a" },
-    { title: "Paglaho", artist: "Midday Wednesday", duration: 282, color: ["#cc0033", "#ff4466", "#880022"], url: "/track4.m4a" },
-    { title: "RIPCORD", artist: "greek", duration: 163, color: ["#006644", "#00cc88", "#003322"], url: "/track5.m4a" },
-]
-
-// Module-level singleton: loads Spotify IFrame API exactly once across all mounts
-// let _spotifyApiPromise: Promise<unknown> | null = null
-// function loadSpotifyApi(): Promise<unknown> {
-//     if (_spotifyApiPromise) return _spotifyApiPromise
-//     _spotifyApiPromise = new Promise((resolve) => {
-//         if ((window as any).SpotifyIframeApi) { resolve((window as any).SpotifyIframeApi); return }
-//         const prev = (window as any).onSpotifyIframeApiReady
-//             ; (window as any).onSpotifyIframeApiReady = (IFrameAPI: unknown) => {
-//                 ; (window as any).SpotifyIframeApi = IFrameAPI
-//                 if (prev) prev(IFrameAPI)
-//                 resolve(IFrameAPI)
-//             }
-//         const script = document.createElement('script')
-//         script.src = 'https://open.spotify.com/embed/iframe-api/v1'
-//         script.async = true
-//         document.body.appendChild(script)
-//     })
-//     return _spotifyApiPromise
-// }
-
 const tabLabels: Record<TabKey, string> = {
     about: 'About Me',
     experience: 'Experience Timeline',
@@ -120,11 +95,11 @@ const tabLabels: Record<TabKey, string> = {
 
 export default function Y2kHomePage() {
     const [activeTab, setActiveTab] = useState<TabKey>('about')
+    const { soundEnabled, toggle: toggleSound } = useHoverSoundEnabled()
+    const hoverSound = useHoverSoundDelegate('a[href], button, input, .tab, .ctrl-btn, .pl-item, [data-hover-sound]')
 
     const [lineIndex, setLineIndex] = useState(0);
     const [isKewpieDone, setIsKewpieDone] = useState(false)
-
-    const audioRef = useRef<HTMLAudioElement>(new Audio(tracks[0].url))
 
     const [searchQuery, setSearchQuery] = useState('')
     const [selectedBook, setSelectedBook] = useState<Book | null>(null);
@@ -136,8 +111,19 @@ export default function Y2kHomePage() {
     const [loadingText, setLoadingText] = useState<string[]>([]);
 
     const [currentTrackIdx, setCurrentTrackIdx] = useState(0)
-    const [isPlaying, setIsPlaying] = useState(false)
-    const [elapsed, setElapsed] = useState(0)
+    const [playback, setPlayback] = useState<SpotifyPlayback>({
+        isPaused: true,
+        isBuffering: false,
+        position: 0,
+        duration: 0,
+        playingURI: '',
+    })
+    const spotifyRef = useRef<SpotifyEmbedController | null>(null)
+    const lastAdvanceRef = useRef(0)
+    const playbackRef = useRef<SpotifyPlayback | null>(null)
+
+    const isPlaying = !playback.isPaused
+    const elapsed = Math.floor(playback.position / 1000)
     const canvasRef = useRef<HTMLCanvasElement>(null)
     const bannerRef = useRef<HTMLDivElement>(null)
     const bannerPhotoRef = useRef<HTMLImageElement>(null)
@@ -162,19 +148,34 @@ export default function Y2kHomePage() {
     const currentTrackIdxRef = useRef(0)
 
     useEffect(() => {
-        if (isLoading || !isKewpieDone) return
+        if (isLoading) return
 
         const banner = bannerRef.current
         const photo = bannerPhotoRef.current
+        if (!banner || !photo) return
         const fordText = fordTextRef.current
-        if (!banner || !photo || !fordText) return
 
         const measureBanner = () => {
             const bannerRect = banner.getBoundingClientRect()
             const photoRect = photo.getBoundingClientRect()
-            const fordRect = fordText.getBoundingClientRect()
             const minX = photoRect.left - bannerRect.left
             const minY = photoRect.top - bannerRect.top
+            const stageWidth = banner.clientWidth
+            const stageHeight = banner.clientHeight
+
+            if (!isKewpieDone || !fordText) {
+                setBannerReveal(current =>
+                    current.stageWidth === stageWidth &&
+                        current.stageHeight === stageHeight &&
+                        current.minX === minX &&
+                        current.minY === minY
+                        ? current
+                        : { ...current, stageWidth, stageHeight, minX, minY }
+                )
+                return
+            }
+
+            const fordRect = fordText.getBoundingClientRect()
             const right = Math.max(80, banner.clientWidth - 8)
             const desiredWidth = Math.min(220, banner.clientWidth * 0.3)
             const x = Math.min(
@@ -188,8 +189,8 @@ export default function Y2kHomePage() {
             const height = Math.min(120, banner.clientHeight - y - 8)
 
             setBannerReveal({
-                stageWidth: banner.clientWidth,
-                stageHeight: banner.clientHeight,
+                stageWidth,
+                stageHeight,
                 minX,
                 minY,
                 x,
@@ -201,7 +202,8 @@ export default function Y2kHomePage() {
 
         const observer = new ResizeObserver(measureBanner)
         observer.observe(banner)
-        observer.observe(fordText)
+        observer.observe(photo)
+        if (fordText) observer.observe(fordText)
 
         return () => observer.disconnect()
     }, [isLoading, isKewpieDone])
@@ -291,67 +293,79 @@ export default function Y2kHomePage() {
         return Math.floor(s / 60) + ':' + (s % 60 < 10 ? '0' : '') + Math.floor(s % 60)
     }
 
-    const startPlay = () => {
-        setIsPlaying(true)
-        isPlayingRef.current = true
-        if (tickerRef.current) clearInterval(tickerRef.current)
-        startViz()
-    }
+    const handleSpotifyReady = useCallback((controller: SpotifyEmbedController | null) => {
+        spotifyRef.current = controller
+    }, [])
 
-    const stopPlay = () => {
-        setIsPlaying(false)
-        isPlayingRef.current = false
-        if (tickerRef.current) clearInterval(tickerRef.current)
-        if (vizFrameRef.current) cancelAnimationFrame(vizFrameRef.current)
-    }
+    // Switch the sidebar UI over instantly, then tell the embed to load the
+    // new track. The embed reloads its player internally (~1s), so without the
+    // optimistic state the old track's time/progress would linger and then
+    // rewind while the new one buffers.
+    const switchToTrack = useCallback((idx: number) => {
+        const track = tracks[idx]
+        currentTrackIdxRef.current = idx
+        setCurrentTrackIdx(idx)
+
+        const optimistic: SpotifyPlayback = {
+            isPaused: false,
+            isBuffering: true,
+            position: 0,
+            duration: track.duration * 1000,
+            playingURI: track.uri,
+        }
+        playbackRef.current = optimistic
+        setPlayback(optimistic)
+
+        const controller = spotifyRef.current
+        if (controller) {
+            controller.loadEntity(track.uri)
+            controller.play()
+        }
+    }, [])
+
+    const handleSpotifyPlayback = useCallback((next: SpotifyPlayback) => {
+        // Drop late updates from the previous track while the next one loads.
+        const expectedUri = tracks[currentTrackIdxRef.current].uri
+        if (next.playingURI && next.playingURI !== expectedUri) return
+
+        const prev = playbackRef.current
+        playbackRef.current = next
+        setPlayback(next)
+
+        if (next.duration <= 0) return
+        if (Date.now() - lastAdvanceRef.current < 1500) return
+
+        // A single-track embed stops at the end of the song. Observed event
+        // sequence: progress updates ~1/sec, then a final update with
+        // position === duration and isPaused still false, and then silence.
+        // Some clients instead pause at the end, or reset position to 0.
+        const nearEnd = next.position >= next.duration - 250
+        const prevNearEnd = !!prev && prev.duration > 0 && prev.position >= prev.duration - 1200
+        const justPaused = !!prev && !prev.isPaused && next.isPaused
+        const ended = nearEnd || (justPaused && prevNearEnd)
+
+        if (!ended) return
+
+        lastAdvanceRef.current = Date.now()
+        switchToTrack((currentTrackIdxRef.current + 1) % tracks.length)
+    }, [switchToTrack])
 
     const togglePlay = () => {
-        const audio = audioRef.current;
-        if (!audio) return;
-        if (isPlaying) {
-            audio.pause();
-            stopPlay();
-        } else {
-            audio.play().catch(e => console.log("User interaction required", e));
-            startPlay();
-        }
+        spotifyRef.current?.togglePlay()
     }
 
     const loadTrack = (idx: number) => {
-        setCurrentTrackIdx(idx);
-        currentTrackIdxRef.current = idx;
-        setElapsed(0);
-        const audio = audioRef.current;
-        if (!audio) return;
-
-        // Stop current viz before switching
-        if (vizFrameRef.current) cancelAnimationFrame(vizFrameRef.current);
-
-        audio.src = tracks[idx].url;
-        audio.load();
-        audio.play()
-            .then(() => {
-                setIsPlaying(true);
-                isPlayingRef.current = true;
-                startViz(); // ← always start viz on load
-            })
-            .catch(err => {
-                console.error("Playback failed:", err);
-                setIsPlaying(false);
-                isPlayingRef.current = false;
-            });
-    };
+        switchToTrack(idx)
+    }
 
     const nextTrack = () => {
         // Use the Ref because it updates instantly, unlike state
-        const nextIdx = (currentTrackIdxRef.current + 1) % tracks.length;
-        loadTrack(nextIdx);
-    };
+        switchToTrack((currentTrackIdxRef.current + 1) % tracks.length)
+    }
 
     const prevTrack = () => {
-        const prevIdx = (currentTrackIdxRef.current - 1 + tracks.length) % tracks.length;
-        loadTrack(prevIdx);
-    };
+        switchToTrack((currentTrackIdxRef.current - 1 + tracks.length) % tracks.length)
+    }
 
     const startViz = () => {
         if (!canvasRef.current) return
@@ -417,6 +431,16 @@ export default function Y2kHomePage() {
         frame()
     }
 
+    // The Spotify embed is the source of truth for play/pause.
+    useEffect(() => {
+        isPlayingRef.current = isPlaying
+        if (isPlaying) {
+            startViz()
+        } else if (vizFrameRef.current) {
+            cancelAnimationFrame(vizFrameRef.current)
+        }
+    }, [isPlaying])
+
     useEffect(() => {
         return () => {
             if (tickerRef.current) clearInterval(tickerRef.current)
@@ -424,63 +448,20 @@ export default function Y2kHomePage() {
         }
     }, [])
 
-    // Load Spotify IFrame API and create the controller — module-level promise is StrictMode-safe
-    // useEffect(() => {
-    //     let destroyed = false
-    //     loadSpotifyApi().then((IFrameAPI: unknown) => {
-    //         if (destroyed || !embedRef.current) return
-    //             ; (IFrameAPI as any).createController(
-    //                 embedRef.current,
-    //                 { uri: `spotify:track:${tracks[0].spotifyId}`, width: 300, height: 80 },
-    //                 (EmbedController: any) => {
-    //                     if (destroyed) return
-    //                     controllerRef.current = EmbedController
-    //                     EmbedController.addListener('playback_update', (e: any) => {
-    //                         if (destroyed) return
-    //                         const { position, isPaused } = e.data
-    //                         setElapsed(Math.floor(position / 1000))
-    //                         if (isPaused) {
-    //                             if (isPlayingRef.current) {
-    //                                 isPlayingRef.current = false
-    //                                 setIsPlaying(false)
-    //                                 if (vizFrameRef.current) cancelAnimationFrame(vizFrameRef.current)
-    //                             }
-    //                         } else {
-    //                             if (!isPlayingRef.current) {
-    //                                 isPlayingRef.current = true
-    //                                 setIsPlaying(true)
-    //                                 startViz()
-    //                             }
-    //                         }
-    //                     })
-    //                 }
-    //             )
-    //     })
-    //     return () => { destroyed = true; controllerRef.current = null }
-    // }, [])
-
     const t = tracks[currentTrackIdx]
-
-    useEffect(() => {
-        const audio = audioRef.current;
-
-        const handleTimeUpdate = () => {
-            setElapsed(Math.floor(audio.currentTime));
-        };
-
-        const handleEnded = () => {
-            const nextIdx = (currentTrackIdxRef.current + 1) % tracks.length;
-            loadTrack(nextIdx);
-        };
-
-        audio.addEventListener('timeupdate', handleTimeUpdate); // 4
-        audio.addEventListener('ended', handleEnded);
-
-        return () => { // 5
-            audio.removeEventListener('timeupdate', handleTimeUpdate);
-            audio.removeEventListener('ended', handleEnded);
-        };
-    }, [])
+    const trackDuration = playback.duration > 0 ? Math.floor(playback.duration / 1000) : t.duration
+    const progressPercent = trackDuration > 0 ? Math.min(100, (elapsed / trackDuration) * 100) : 0
+    const cloudPixelSize = Math.max(6, Math.min(10, Math.round(bannerReveal.stageWidth / 80)))
+    const cloudFieldHeight = Math.min(bannerReveal.stageHeight, 180)
+    const pixelClouds = [
+        { x: bannerReveal.stageWidth * 0.08, y: cloudFieldHeight * 0.16, scale: 0.9 },
+        { x: bannerReveal.stageWidth * 0.3, y: cloudFieldHeight * 0.34, scale: 1.1 },
+        { x: bannerReveal.stageWidth * 0.56, y: cloudFieldHeight * 0.18, scale: 0.85 },
+        { x: bannerReveal.stageWidth * 0.8, y: cloudFieldHeight * 0.38, scale: 1 },
+        { x: bannerReveal.stageWidth * 0.7, y: cloudFieldHeight * 0.05, scale: 0.8 },
+        { x: bannerReveal.stageWidth * 0.9, y: cloudFieldHeight * 0.23, scale: 0.75 },
+        { x: bannerReveal.stageWidth * 0.68, y: cloudFieldHeight * 0.49, scale: 0.9 },
+    ]
 
     useEffect(() => {
         const sequence = [
@@ -523,16 +504,34 @@ export default function Y2kHomePage() {
     }
 
     return (
-        <div className="app">
+        <div className="app" {...hoverSound}>
             <div style={{ background: '#d0d8e8', borderBottom: '2px solid #888', padding: '3px 8px', display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <span style={{ fontSize: '10px', color: '#333', fontFamily: 'Arial', fontWeight: 'bold' }}>Website</span>
                 <div style={{ flex: 1, background: '#fff', border: '2px inset #888', padding: '2px 6px', fontSize: '11px', color: '#000033', fontFamily: 'monospace' }}>https://www.shianneliang.me/</div>
-                <div style={{ background: 'linear-gradient(180deg,#f0f0f0,#d0d0d0)', border: '2px outset #888', padding: '2px 10px', fontSize: '11px', fontWeight: 'bold', cursor: 'pointer', fontFamily: 'Arial' }}>Search!</div>
+                <div data-hover-sound style={{ background: 'linear-gradient(180deg,#f0f0f0,#d0d0d0)', border: '2px outset #888', padding: '2px 10px', fontSize: '11px', fontWeight: 'bold', cursor: 'pointer', fontFamily: 'Arial' }}>Search!</div>
             </div>
 
             {/* Top bar */}
             <div className="topbar flex items-center gap-4 px-6 py-3">             <div className="logo-badge">頑張って</div>
                 <div className="logo-text">Shianne Website</div>
+                <button
+                    type="button"
+                    onClick={toggleSound}
+                    aria-pressed={!soundEnabled}
+                    title={soundEnabled ? 'Mute hover sounds' : 'Unmute hover sounds'}
+                    style={{
+                        marginLeft: 'auto',
+                        background: 'linear-gradient(180deg,#f0f0f0,#d0d0d0)',
+                        border: '2px outset #888',
+                        padding: '2px 10px',
+                        fontSize: '11px',
+                        fontWeight: 'bold',
+                        cursor: 'pointer',
+                        fontFamily: 'Arial',
+                    }}
+                >
+                    {soundEnabled ? '🔊 Hover SFX: ON' : '🔇 Hover SFX: OFF'}
+                </button>
             </div>
 
             {/* Banner */}
@@ -545,12 +544,6 @@ export default function Y2kHomePage() {
                     aria-hidden="true"
                 >
                     <defs>
-                        <linearGradient id="banner-sky-gradient" x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="0%" stopColor="#87ceeb" />
-                            <stop offset="50%" stopColor="#b8e4f9" />
-                            <stop offset="75%" stopColor="#90ee90" />
-                            <stop offset="100%" stopColor="#4a7c40" />
-                        </linearGradient>
                         <mask
                             id="banner-photo-reveal-mask"
                             maskUnits="userSpaceOnUse"
@@ -569,12 +562,50 @@ export default function Y2kHomePage() {
                             />
                         </mask>
                     </defs>
-                    <rect
-                        width={bannerReveal.stageWidth}
-                        height={bannerReveal.stageHeight}
-                        fill="url(#banner-sky-gradient)"
-                        mask="url(#banner-photo-reveal-mask)"
-                    />
+                    <g mask="url(#banner-photo-reveal-mask)" shapeRendering="crispEdges">
+                        <rect
+                            width={bannerReveal.stageWidth}
+                            height={bannerReveal.stageHeight}
+                            fill="#77c5eb"
+                        />
+                        <rect
+                            y={bannerReveal.stageHeight * 0.58}
+                            width={bannerReveal.stageWidth}
+                            height={bannerReveal.stageHeight * 0.2}
+                            fill="#9ad7ee"
+                        />
+                        <rect
+                            y={bannerReveal.stageHeight * 0.78}
+                            width={bannerReveal.stageWidth}
+                            height={bannerReveal.stageHeight * 0.12}
+                            fill="#83c85c"
+                        />
+                        <rect
+                            y={bannerReveal.stageHeight * 0.9}
+                            width={bannerReveal.stageWidth}
+                            height={bannerReveal.stageHeight * 0.1}
+                            fill="#5eaa45"
+                        />
+                        {pixelClouds.map((cloud, index) => (
+                            <g
+                                key={index}
+                                transform={`translate(${cloud.x} ${cloud.y}) scale(${cloud.scale})`}
+                                fill="#f3fbff"
+                            >
+                                <rect x={cloudPixelSize * 2} width={cloudPixelSize * 2} height={cloudPixelSize} />
+                                <rect x={cloudPixelSize} y={cloudPixelSize} width={cloudPixelSize * 5} height={cloudPixelSize} />
+                                <rect y={cloudPixelSize * 2} width={cloudPixelSize * 7} height={cloudPixelSize} />
+                                <rect x={cloudPixelSize} y={cloudPixelSize * 3} width={cloudPixelSize * 5} height={cloudPixelSize} />
+                                <rect
+                                    x={cloudPixelSize * 2}
+                                    y={cloudPixelSize * 3}
+                                    width={cloudPixelSize * 3}
+                                    height={cloudPixelSize}
+                                    fill="#cceaf7"
+                                />
+                            </g>
+                        ))}
+                    </g>
                 </svg>
                 <div className="banner-scene">
                     <div className="ground"></div>
@@ -723,7 +754,7 @@ export default function Y2kHomePage() {
             {/* Layout */}
             <div className="layout">
                 {/* SIDEBAR: NOW PLAYING */}
-                <div className="sidebar">
+                <div className="sidebar" data-no-hover-sound>
                     <div className="np-header">
                         <div className="np-header-dot"></div>
                         <span className="np-header-text">♪ NOW PLAYING</span>
@@ -743,11 +774,11 @@ export default function Y2kHomePage() {
 
                     <div className="np-progress-wrap">
                         <div className="np-progress-bar" id="progressBar">
-                            <div className="np-progress-fill" style={{ width: (elapsed / t.duration * 100) + '%' }}></div>
+                            <div key={currentTrackIdx} className="np-progress-fill" style={{ width: progressPercent + '%' }}></div>
                         </div>
                         <div className="np-time-row">
                             <span className="np-time">{fmtTime(elapsed)}</span>
-                            <span className="np-time">{fmtTime(t.duration)}</span>
+                            <span className="np-time">{fmtTime(trackDuration)}</span>
                         </div>
                     </div>
 
@@ -779,6 +810,16 @@ export default function Y2kHomePage() {
                                 <span className="pl-dur">{fmtTime(track.duration)}</span>
                             </div>
                         ))}
+                    </div>
+
+                    {/* Small Spotify tile, pinned to the bottom of the sidebar */}
+                    <div className="sidebar-spotify">
+                        <SpotifyPlayer
+                            initialUri={tracks[0].uri}
+                            cover={t.cover}
+                            onReady={handleSpotifyReady}
+                            onPlayback={handleSpotifyPlayback}
+                        />
                     </div>
                 </div>
 
@@ -824,7 +865,7 @@ export default function Y2kHomePage() {
                         <div>
                             <div className="section-header"><div className="section-header-dot"></div><span className="section-header-text">Experience Timeline</span><span className="section-header-jp">Work</span></div>
                             <div className="content-box"><div className="content-title">Work History</div><div className="grid-cards">
-                                <Card title="Ford Motor Company" subtitle="Software Developer (current)" details="projection and the sort" />
+                                <Card title="Ford Motor Company" subtitle="Software Developer (current)" details="carplay projection" />
                                 <Card title="NeedList.ORG" subtitle="Technical Project Manager (Jan - April 2026)" details="building good things!" />
                                 <Card title="Spirit of Math" subtitle="Assistant Teacher (2021-2025)" details="we love math!" />
                                 <Card title="Home" subtitle="Sigma Builder (birth-2021)" details="worked to be where I am today" /></div></div>
@@ -862,7 +903,7 @@ export default function Y2kHomePage() {
 
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                 {filteredBooks.map((book, index) => (
-                                    <div key={index} onClick={() => setSelectedBook(book)}>
+                                    <div key={index} data-hover-sound onClick={() => setSelectedBook(book)}>
                                         <BookCard {...book} />
                                     </div>
                                 ))}

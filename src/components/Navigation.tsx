@@ -2,11 +2,14 @@
 import { Link, useLocation } from '@tanstack/react-router'
 import { useState } from 'react'
 import { useDisplayMode } from '../hooks/useUglyMode'
+import { useHoverSound, useHoverSoundEnabled } from '../hooks/useHoverSound'
 
 export default function Navigation() {
     const location = useLocation()
     const [open, setOpen] = useState(false)
     const { mode, cycleMode } = useDisplayMode()
+    const { soundEnabled, toggle: toggleSound } = useHoverSoundEnabled()
+    const blip = useHoverSound()
 
     const scrollToSection = (sectionId: string) => {
         // Only scroll if we're on the home page
@@ -26,6 +29,7 @@ export default function Navigation() {
                 <div className="flex justify-between items-center">
                     <Link
                         to="/"
+                        {...blip}
                         onClick={() => {
                             window.scrollTo({ top: 0, behavior: 'smooth' })
                             setOpen(false)
@@ -49,6 +53,7 @@ export default function Navigation() {
                         {isHome ? (
                             <>
                                 <button
+                                    {...blip}
                                     onClick={() => {
                                         scrollToSection('about')
                                         setOpen(false)
@@ -58,6 +63,7 @@ export default function Navigation() {
                                     About
                                 </button>
                                 <button
+                                    {...blip}
                                     onClick={() => {
                                         scrollToSection('experience')
                                         setOpen(false)
@@ -67,6 +73,7 @@ export default function Navigation() {
                                     Experience
                                 </button>
                                 <button
+                                    {...blip}
                                     onClick={() => {
                                         scrollToSection('projects')
                                         setOpen(false)
@@ -81,6 +88,7 @@ export default function Navigation() {
                                 <Link
                                     to="/"
                                     hash="about"
+                                    {...blip}
                                     onClick={() => setOpen(false)}
                                     className="text-rose-800 hover:text-rose-900 font-medium transition-colors transition-transform duration-300 hover:scale-110"
                                 >
@@ -89,6 +97,7 @@ export default function Navigation() {
                                 <Link
                                     to="/"
                                     hash="experience"
+                                    {...blip}
                                     onClick={() => setOpen(false)}
                                     className="text-rose-800 hover:text-rose-900 font-medium transition-colors transition-transform duration-300 hover:scale-110"
                                 >
@@ -97,6 +106,7 @@ export default function Navigation() {
                                 <Link
                                     to="/"
                                     hash="projects"
+                                    {...blip}
                                     onClick={() => setOpen(false)}
                                     className="text-rose-800 hover:text-rose-900 font-medium transition-colors transition-transform duration-300 hover:scale-110"
                                 >
@@ -106,12 +116,14 @@ export default function Navigation() {
                         )}
                         <Link
                             to="/books"
+                            {...blip}
                             onClick={() => setOpen(false)}
                             className="text-rose-800 hover:text-rose-900 font-medium transition-colors [&.active]:text-rose-900 [&.active]:font-bold transition-transform duration-300 hover:scale-110"
                         >
                             Books
                         </Link>
                         <button
+                            {...blip}
                             onClick={cycleMode}
                             className={`px-3 py-1 rounded-lg font-medium transition-all transition-transform duration-300 hover:scale-110 ${mode === 'ugly'
                                 ? 'bg-lime-300 text-black border-2 border-pink-500 hover:bg-pink-400'
@@ -122,6 +134,14 @@ export default function Navigation() {
                             title="Cycle display mode"
                         >
                             {mode === 'normal' ? '🟢 Normal' : mode === 'ugly' ? '🤢 Ugly' : '🌀 Y2K'}
+                        </button>
+                        <button
+                            onClick={toggleSound}
+                            className="px-3 py-1 rounded-lg font-medium border-2 border-rose-300 bg-rose-200 text-rose-800 hover:bg-rose-300 transition-all transition-transform duration-300 hover:scale-110"
+                            title={soundEnabled ? 'Mute hover sounds' : 'Unmute hover sounds'}
+                            aria-pressed={!soundEnabled}
+                        >
+                            {soundEnabled ? '🔊' : '🔇'}
                         </button>
                     </div>
                 </div>
@@ -207,6 +227,16 @@ export default function Navigation() {
                             title="Cycle display mode"
                         >
                             {mode === 'normal' ? '🟢 Normal' : mode === 'ugly' ? '🤢 Ugly' : '🌀 Y2K'}
+                        </button>
+                        <button
+                            onClick={() => {
+                                toggleSound()
+                                setOpen(false)
+                            }}
+                            className="px-3 py-1 rounded-lg font-medium border-2 border-rose-300 bg-rose-200 text-rose-800 hover:bg-rose-300 transition-all w-full text-left"
+                            aria-pressed={!soundEnabled}
+                        >
+                            {soundEnabled ? '🔊 Hover sounds on' : '🔇 Hover sounds off'}
                         </button>
                     </div>
                 )}

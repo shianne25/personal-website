@@ -1,5 +1,12 @@
 export const allBooks = [
     {
+        title: "Tender is The Flesh",
+        author: "Agustina Bazterrica",
+        category: "fall co-op 2026",
+        rating: 4,
+        commentary: "This was my 4 month long read of fall co-op. I don't know whether it was because I read this over 4 months or if it really was just hard to keep track of every character. There was just so much stuff going on and many plot points or chapters never got revisted or even thoroughly explained. Still, this was a good book. Towards the end when I got more free time, I found myself looking forward to reading this. It really was such an interesting dystopia and a well created reflection of the dangers of capitalism. I do really wish they went more into the theories about the government and its control, it felt like it was introduced at the end for no reason."
+    },
+    {
         title: "The Invention of Morel",
         author: "Adolfo Bioy Casares",
         category: "sept 2026",
